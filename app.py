@@ -1,0 +1,539 @@
+# Football Match Animator - Main Streamlit App
+# Interactive web application for visualizing football matches using StatsBomb data
+
+import streamlit as st
+import pandas as pd
+import numpy as np
+from typing import Dict, List
+import matplotlib.pyplot as plt
+from matplotlib.patches import Circle, Rectangle
+import matplotlib.animation as animation
+
+from statsbomb_data import StatsBombData
+
+# Page configuration
+st.set_page_config(
+    page_title="Football Match Animator",
+    page_icon="⚽",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# Custom CSS for better styling
+st.markdown("""
+<style>
+    .main-title {
+        font-size: 2.5rem;
+        color: #1f9e5c;
+        text-align: center;
+        font-weight: bold;
+        margin-bottom: 10px;
+    }
+    .subtitle {
+        font-size: 1.2rem;
+        color: #555;
+        text-align: center;
+        margin-bottom: 30px;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown('<h1 class="main-title">⚽ Football Match Animator</h1>', unsafe_allow_html=True)
+st.markdown('<p class="subtitle">Interactive match visualization from StatsBomb professional football data</p>', unsafe_allow_html=True)
+
+st.divider()
+
+# Initialize session state
+if 'competitions' not in st.session_state:
+    st.session_state.competitions = None
+if 'selected_competition' not in st.session_state:
+    st.session_state.selected_competition = None
+if 'selected_season' not in st.session_state:
+    st.session_state.selected_season = None
+if 'matches' not in st.session_state:
+    st.session_state.matches = None
+if 'selected_match' not in st.session_state:
+    st.session_state.selected_match = None
+if 'events' not in st.session_state:
+    st.session_state.events = None
+if 'events_df' not in st.session_state:
+    st.session_state.events_df = None
+if 'lineups' not in st.session_state:
+    st.session_state.lineups = None
+if 'formations' not in st.session_state:
+    st.session_state.formations = None
+if 'current_event_index' not in st.session_state:
+    st.session_state.current_event_index = 0
+
+def load_competitions():
+    """Load all competitions"""
+    st.session_state.competitions = StatsBombData.get_competitions()
+
+def draw_pitch(ax, pitch_color="#f0f8ff", line_color="black"):
+    """Draw a football pitch with professional markings"""
+    # Pitch dimensions (105m x 68m)
+    pitch_length = 105
+    pitch_width = 68
+
+    # Set pitch background
+    ax.set_facecolor(pitch_color)
+
+    # Outer boundary
+    ax.add_patch(Rectangle((0, 0), pitch_length, pitch_width,
+                         fill=False, edgecolor=line_color, linewidth=2))
+
+    # Center line
+    ax.plot([pitch_length/2, pitch_length/2], [0, pitch_width],
+            color=line_color, linewidth=2)
+
+    # Center circle
+    center_circle = Circle((pitch_length/2, pitch_width/2), 9.15,
+                          fill=False, edgecolor=line_color, linewidth=2)
+    ax.add_patch(center_circle)
+
+    # Penalty areas
+    ax.add_patch(Rectangle((0, pitch_width/2 - 20.32), 16.5, 40.64,
+                         fill=False, edgecolor=line_color, linewidth=2))
+    ax.add_patch(Rectangle((pitch_length-16.5, pitch_width/2 - 20.32), 16.5, 40.64,
+                         fill=False, edgecolor=line_color, linewidth=2))
+
+    # Goal areas
+    ax.add_patch(Rectangle((0, pitch_width/2 - 9.16), 5.5, 18.32,
+                         fill=False, edgecolor=line_color, linewidth=2))
+    ax.add_patch(Rectangle((pitch_length-5.5, pitch_width/2 - 9.16), 5.5, 18.32,
+                         fill=False, edgecolor=line_color, linewidth=2))
+
+    # Penalty spots
+    ax.plot(11, pitch_width/2, 'o', color=line_color, markersize=5)
+    ax.plot(pitch_length-11, pitch_width/2, 'o', color=line_color, markersize=5)
+
+    # Goals
+    ax.add_patch(Rectangle((-2, pitch_width/2 - 3.66), 2, 7.32,
+                         fill=False, edgecolor=line_color, linewidth=2))
+    ax.add_patch(Rectangle((pitch_length, pitch_width/2 - 3.66), 2, 7.32,
+                         fill=False, edgecolor=line_color, linewidth=2))
+
+    # Styling
+    ax.set_xlabel("Distance (m)")
+    ax.set_ylabel("Width (m)")
+    ax.set_xlim(-5, pitch_length + 5)
+    ax.set_ylim(-5, pitch_width + 5)
+    ax.set_aspect('equal')
+    ax.spines['top'].set_visible(False)
+    ax.spines['right'].set_visible(False)
+    ax.spines['bottom'].set_visible(False)
+    ax.spines['left'].set_visible(False)
+
+def plot_shots(ax, shots_df, team_color_map):
+    """Plot shots on the pitch with xG coloring"""
+    for _, shot in shots_df.iterrows():
+        location = shot.get('location')
+        if not location or len(location) != 2:
+            continue
+
+        x, y = location
+        xg = shot.get('xg', 0)
+        outcome = shot.get('shot_outcome', '')
+        team_name = shot.get('team_name', '')
+
+        # Color based on xG
+        if xg >= 0.5:
+            color = '#ff4d4d'  # Red for high xG
+        elif xg >= 0.2:
+            color = '#ffa500'  # Orange
+        else:
+            color = '#32cd32'  # Green for low xG
+
+        # Marker size based on xG
+        size = 50 + (xg * 100)
+
+        alpha = 0.8
+        edgecolor = 'black'
+
+        marker = 'o'
+        if 'goal' in str(outcome).lower():
+            marker = '*'
+            color = '#ff0000'
+            size = 150
+        elif 'saved' in str(outcome).lower():
+            edgecolor = 'red'
+
+        ax.scatter(x, y, s=size, c=color, marker=marker,
+                  alpha=alpha, edgecolors=edgecolor, linewidth=1, zorder=5)
+
+        # Add xG label for notable shots
+        if xg >= 0.1:
+            ax.text(x + 1, y, f'{xg:.2f}',
+                   fontsize=7, color='black',
+                   bbox=dict(facecolor='white', alpha=0.7,
+                            edgecolor='black', boxstyle='round,pad=0.2',
+                            fontsize=6))
+
+def display_match_sidebar():
+    """Display match selection sidebar"""
+    with st.sidebar:
+        st.header("⚙️ Match Selection")
+
+        # Load competitions button
+        if st.button("Load Competitions"):
+            with st.spinner("Loading competitions..."):
+                load_competitions()
+
+        # Competition selection
+        if st.session_state.competitions is not None:
+            # Format competitions for dropdown
+            competition_options = []
+            competition_dict = {}
+            for comp in st.session_state.competitions:
+                name = f"{comp['country_name']} - {comp['competition_name']} ({comp['season_name']})"
+                competition_options.append(name)
+                competition_dict[name] = {
+                    'competition_id': comp['competition_id'],
+                    'season_id': comp['season_id'],
+                    'competition_name': comp['competition_name'],
+                    'season_name': comp['season_name']
+                }
+
+            selected_comp = st.selectbox("Select Competition", competition_options)
+
+            if selected_comp:
+                comp_data = competition_dict[selected_comp]
+                st.session_state.selected_competition = comp_data['competition_name']
+                st.session_state.selected_season = comp_data['season_name']
+
+                # Load matches
+                with st.spinner("Loading matches..."):
+                    matches = StatsBombData.get_matches(
+                        comp_data['competition_id'],
+                        comp_data['season_id']
+                    )
+                    st.session_state.matches = matches
+
+                if matches:
+                    st.success(f"Found {len(matches)} matches")
+
+                    # Match selection
+                    match_options = [
+                        f"{m['home_team']['home_team_name']} vs {m['away_team']['away_team_name']} "
+                        f"({m['match_score']['home_team_score']}-{m['match_score']['away_team_score']}) - {m['match_date'][:10]}"
+                        for m in matches
+                    ]
+                    match_matches = {option: match for option, match in zip(match_options, matches)}
+
+                    selected_match = st.selectbox("Select Match", match_options)
+
+                    if selected_match:
+                        match_data = match_matches[selected_match]
+                        st.session_state.selected_match = match_data
+
+                        st.info(f"""
+                        **Match Details:**
+                        - Date: {match_data['match_date']}
+                        - Home: {match_data['home_team']['home_team_name']}
+                        - Away: {match_data['away_team']['away_team_name']}
+                        - Score: {match_data['match_score']['home_team_score']}-{match_data['match_score']['away_team_score']}
+                        """)
+
+                        # Load match data button
+                        if st.button("Load Match Data 📊"):
+                            load_match_data(match_data)
+
+def load_match_data(match_data):
+    """Load events and lineups for selected match"""
+    match_id = match_data['match_id']
+    match_date = match_data['match_date']
+    home_team = match_data['home_team']['home_team_name']
+    away_team = match_data['away_team']['away_team_name']
+
+    with st.spinner(f"Loading data for {home_team} vs {away_team}..."):
+        try:
+            # Load events
+            events = StatsBombData.get_match_events(match_id)
+            st.session_state.events = events
+
+            # Parse to dataframe
+            events_df = StatsBombData.parse_events_to_dataframe(events)
+            st.session_state.events_df = events_df
+
+            # Load lineups
+            lineups = StatsBombData.get_match_lineups(match_id)
+            st.session_state.lineups = lineups
+
+            # Extract formations
+            formations = StatsBombData.get_formations(lineups)
+            st.session_state.formations = formations
+
+            st.success(f"Loaded {len(events)} events!")
+
+        except Exception as e:
+            st.error(f"Error loading match data: {str(e)}")
+
+def display_event_timeline(events_df):
+    """Display interactive event timeline"""
+    st.header("📅 Event Timeline")
+
+    if events_df is None or len(events_df) == 0:
+        st.warning("No events loaded. Select a match to load event data.")
+        return
+
+    # Filter to key events
+    key_events_df = StatsBombData.filter_events(events_df)
+
+    # Minute slider
+    all_minutes = sorted(key_events_df['minute'].unique())
+    current_minute = st.slider(
+        "Match Minute",
+        min_value=0,
+        max_value=max(all_minutes) if all_minutes else 0,
+        value=0,
+        step=1
+    )
+
+    # Get events up to current minute
+    events_up_to_now = key_events_df[key_events_df['minute'] <= current_minute]
+
+    st.info(f"Showing events up to minute {current_minute} ({len(events_up_to_now)} events)")
+
+    # Create two columns
+    col1, col2 = st.columns([1, 1])
+
+    with col1:
+        st.subheader("Event List")
+        for _, event in events_up_to_now.iterrows():
+            minute = event['minute']
+            event_type = event['type_name']
+            team = event.get('team_name', '')
+            player = event.get('player_name', '')
+
+            # Format event display
+            icon_emoji = get_event_icon(event_type)
+            display_text = f":{icon_emoji}: **{minute}'** {event_type}"
+
+            if team:
+                display_text += f" - {team}"
+            if player:
+                display_text += f" ({player})"
+
+            # Add details for specific events
+            if event_type == 'Shot':
+                xg = event.get('xg', 0)
+                outcome = event.get('shot_outcome', '')
+                if xg > 0:
+                    display_text += f" - **xG: {xg:.2f}**"
+                if outcome:
+                    display_text += f" - {outcome}"
+
+            st.markdown(display_text)
+
+def get_event_icon(event_type):
+    """Get emoji icon for event type"""
+    icons = {
+        'Shot': 'soccer',
+        'Goal': 'goal',
+        'Foul Committed': 'yellow_square',
+        'Substitution': 'arrows_counterclockwise',
+        'Tactical Shift': 'bricks',
+        'Half Start': 'right_arrow',
+        'Half End': 'left_arrow',
+        'Pass': 'link',
+        'Corner': 'arrow_forward',
+    }
+    return icons.get(event_type, 'square')
+
+def display_pitch_visualization():
+    """Display pitch with shots and events"""
+    st.header("🏟️ Pitch Visualization")
+
+    if st.session_state.events_df is None:
+        st.warning("No match data loaded. Select a match to load match data.")
+        return
+
+    events_df = st.session_state.events_df
+
+    # Filter shots
+    shots_df = events_df[events_df['type_name'] == 'Shot']
+
+    if len(shots_df) == 0:
+        st.info("No shots to display for this match.")
+        return
+
+    st.info(f"Displaying {len(shots_df)} shots")
+
+    # Create figure
+    fig, ax = plt.subplots(figsize=(12, 8))
+
+    # Draw pitch
+    draw_pitch(ax)
+
+    # Plot shots
+    team_color_map = {}
+    plot_shots(ax, shots_df, team_color_map)
+
+    # Add legend
+    legend_elements = [
+        plt.Line2D([0], [0], marker='o', color='w', markerfacecolor='#ff4d4d',
+                  markersize=10, label='High xG (≥0.5)'),
+        plt.Line2D([0], [0], marker='o', color='w', markerfacecolor='#ffa500',
+                  markersize=10, label='Medium xG (0.2-0.5)'),
+        plt.Line2D([0], [0], marker='o', color='w', markerfacecolor='#32cd32',
+                  markersize=10, label='Low xG (<0.2)'),
+        plt.Line2D([0], [0], marker='*', color='w', markerfacecolor='#ff0000',
+                  markersize=15, label='Goal'),
+    ]
+    ax.legend(handles=legend_elements, loc='upper right')
+
+    plt.title("Shot Map with Expected Goals (xG)")
+    plt.tight_layout()
+
+    st.pyplot(fig)
+
+def display_match_statistics():
+    """Display match statistics summary"""
+    st.header("📊 Match Statistics")
+
+    if st.session_state.events_df is None:
+        st.warning("No match data loaded.")
+        return
+
+    events_df = st.session_state.events_df
+
+    # Get shot summary
+    shot_summary = StatsBombData.get_shot_summary(events_df)
+
+    if not shot_summary:
+        st.info("No shot data available for this match.")
+        return
+
+    # Calculate team-specific stats
+    teams = events_df['team_name'].unique()
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric("Total Shots", shot_summary['total_shots'])
+
+    with col2:
+        st.metric("Goals", shot_summary['goals'])
+
+    with col3:
+        if shot_summary['total_shots'] > 0:
+            conversion_rate = (shot_summary['goals'] / shot_summary['total_shots']) * 100
+            st.metric("Conversion Rate", f"{conversion_rate:.1f}%")
+
+    st.divider()
+
+    st.subheader("Expected Goals (xG)")
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric("Total xG", f"{shot_summary['total_xg']:.2f}")
+
+    with col2:
+        st.metric("Average xG", f"{shot_summary['avg_xg']:.2f}")
+
+    with col3:
+        st.metric("Highest xG Shot", f"{shot_summary['max_xg']:.2f}")
+
+    # Team breakdown
+    st.divider()
+    st.subheader("Team Breakdown")
+
+    if len(teams) >= 2:
+        team1, team2 = teams[0], teams[1]
+
+        team1_shots = events_df[(events_df['team_name'] == team1) &
+                               (events_df['type_name'] == 'Shot')]
+        team2_shots = events_df[(events_df['team_name'] == team2) &
+                               (events_df['type_name'] == 'Shot')]
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            st.write(f"**{team1}**")
+            st.metric("Shots", len(team1_shots))
+            if len(team1_shots) > 0:
+                st.metric("xG", f"{team1_shots['xg'].sum():.2f}")
+                goals = len(team1_shots[team1_shots['shot_outcome'].str.contains('Goal', na=False)])
+                st.metric("Goals", goals)
+
+        with col2:
+            st.write(f"**{team2}**")
+            st.metric("Shots", len(team2_shots))
+            if len(team2_shots) > 0:
+                st.metric("xG", f"{team2_shots['xg'].sum():.2f}")
+                goals = len(team2_shots[team2_shots['shot_outcome'].str.contains('Goal', na=False)])
+                st.metric("Goals", goals)
+
+def display_formations():
+    """Display team formations"""
+    st.header("🧩 Formations")
+
+    if st.session_state.formations is None:
+        st.warning("No formation data loaded.")
+        return
+
+    formations = st.session_state.formations
+
+    for team_name, players in formations.items():
+        st.subheader(f"{team_name}")
+
+        # Display players in a table
+        player_data = []
+        for player in players:
+            player_name = player.get('player_name', '')
+            jersey_number = player.get('jersey_number', '')
+            position = player.get('position', {})
+
+            if isinstance(position, dict):
+                position_name = position.get('name', '')
+            else:
+                position_name = str(position)
+
+            player_data.append({
+                'Number': jersey_number,
+                'Player': player_name,
+                'Position': position_name
+            })
+
+        if player_data:
+            df = pd.DataFrame(player_data)
+            df = df.sort_values('Number')
+            st.dataframe(df, use_container_width=True)
+
+# Main app layout
+def main():
+    # Sidebar with match selection
+    display_match_sidebar()
+
+    if st.session_state.selected_match and st.session_state.events_df is not None:
+        st.toast("Match data loaded successfully!", icon="✅")
+
+        # Statistics overview
+        display_match_statistics()
+
+        st.divider()
+
+        # Pitch visualization
+        display_pitch_visualization()
+
+        st.divider()
+
+        # Event timeline
+        display_event_timeline(st.session_state.events_df)
+
+        st.divider()
+
+        # Formations
+        display_formations()
+
+    else:
+        st.info("👈 Use the sidebar to select a competition and match")
+        st.info("Once loaded, you'll be able to:")
+        st.write("- View match statistics and xG data")
+        st.write("- Explore shot maps with expected goals")
+        st.write("- Browse the event timeline minute by minute")
+        st.write("- See team formations and player lineups")
+
+# Run the app
+if __name__ == "__main__":
+    main()
