@@ -212,12 +212,21 @@ def display_match_sidebar():
                 if matches:
                     st.success(f"Found {len(matches)} matches")
 
+                    def get_match_name(match):
+                        """Safely extract match name with error handling"""
+                        try:
+                            home_team = match.get('home_team', {}).get('home_team_name', 'Unknown')
+                            away_team = match.get('away_team', {}).get('away_team_name', 'Unknown')
+                            match_score = match.get('match_score', {})
+                            home_score = match_score.get('home_team_score', 'N/A')
+                            away_score = match_score.get('away_team_score', 'N/A')
+                            match_date = match.get('match_date', 'Unknown date')[:10]
+                            return f"{home_team} vs {away_team} ({home_score}-{away_score}) - {match_date}"
+                        except Exception as e:
+                            return f"Match error - {str(e)}"
+
                     # Match selection
-                    match_options = [
-                        f"{m['home_team']['home_team_name']} vs {m['away_team']['away_team_name']} "
-                        f"({m['match_score']['home_team_score']}-{m['match_score']['away_team_score']}) - {m['match_date'][:10]}"
-                        for m in matches
-                    ]
+                    match_options = [get_match_name(m) for m in matches]
                     match_matches = {option: match for option, match in zip(match_options, matches)}
 
                     selected_match = st.selectbox("Select Match", match_options)
@@ -226,12 +235,20 @@ def display_match_sidebar():
                         match_data = match_matches[selected_match]
                         st.session_state.selected_match = match_data
 
+                        # Safely extract match details
+                        match_date = match_data.get('match_date', 'Unknown')
+                        home_team_name = match_data.get('home_team', {}).get('home_team_name', 'Unknown')
+                        away_team_name = match_data.get('away_team', {}).get('away_team_name', 'Unknown')
+                        match_score = match_data.get('match_score', {})
+                        home_score = match_score.get('home_team_score', 'N/A')
+                        away_score = match_score.get('away_team_score', 'N/A')
+
                         st.info(f"""
                         **Match Details:**
-                        - Date: {match_data['match_date']}
-                        - Home: {match_data['home_team']['home_team_name']}
-                        - Away: {match_data['away_team']['away_team_name']}
-                        - Score: {match_data['match_score']['home_team_score']}-{match_data['match_score']['away_team_score']}
+                        - Date: {match_date}
+                        - Home: {home_team_name}
+                        - Away: {away_team_name}
+                        - Score: {home_score}-{away_score}
                         """)
 
                         # Load match data button
@@ -240,12 +257,11 @@ def display_match_sidebar():
 
 def load_match_data(match_data):
     """Load events and lineups for selected match"""
-    match_id = match_data['match_id']
-    match_date = match_data['match_date']
-    home_team = match_data['home_team']['home_team_name']
-    away_team = match_data['away_team']['away_team_name']
+    match_id = match_data.get('match_id')
+    home_team_name = match_data.get('home_team', {}).get('home_team_name', 'Home Team')
+    away_team_name = match_data.get('away_team', {}).get('away_team_name', 'Away Team')
 
-    with st.spinner(f"Loading data for {home_team} vs {away_team}..."):
+    with st.spinner(f"Loading data for {home_team_name} vs {away_team_name}..."):
         try:
             # Load events
             events = StatsBombData.get_match_events(match_id)

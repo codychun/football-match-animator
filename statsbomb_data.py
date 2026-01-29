@@ -150,9 +150,11 @@ class StatsBombData:
         return events_df[events_df['type_name'].isin(event_types)]
 
     @staticmethod
-    def get_formations(lineups: List[Dict]) -> Dict[str, List[Dict]]:
+    def get_formations(lineups: Any) -> Dict[str, List[Dict]]:
         """Extract player formations from lineups data"""
         formations = {}
+        if not lineups:
+            return formations
         for lineup in lineups:
             team_name = lineup['team_name']
             players = lineup.get('lineup', [])
