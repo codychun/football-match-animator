@@ -901,25 +901,25 @@ def display_match_animation():
                 size = 200
 
                 if event_type == 'Shot':
-                    marker = '⚵'
+                    marker = 'X'  # X marker for shots
                     color = 'red'
                     xg = event.get('xg', 0)
                     if 'goal' in str(event.get('shot_outcome', '')).lower():
-                        marker = '★'
+                        marker = '*'  # Star for goals
                         color = 'darkred'
                         size = 400
                 elif event_type == 'Goal':
-                    marker = '★'
+                    marker = '*'  # Star for goals
                     color = 'red'
                     size = 400
                 elif event_type == 'Foul Committed':
-                    marker = '⚠'
+                    marker = 's'  # Square for fouls
                     color = 'yellow'
                 elif event_type == 'Substitution':
-                    marker = '↔'
+                    marker = 'D'  # Diamond for substitutions
                     color = 'green'
                 elif event_type == 'Tactical Shift':
-                    marker = '◆'
+                    marker = 'P'  # Plus for tactical shifts
                     color = 'purple'
 
                 # Plot event
