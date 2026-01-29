@@ -556,15 +556,30 @@ def display_pass_network():
 
     for _, pass_event in team_passes_df.iterrows():
         player_name = pass_event.get('player_name', 'Unknown')
-        recipient = pass_event.get('recipient')
+        recipient = pass_event.get('recipient') if 'recipient' in team_passes_df.columns else None
         if pd.isna(recipient):
             recipient = None
 
         # Store player positions (use pass locations as proxy)
-        location = pass_event.get('location')
-        if pd.notna(location) and isinstance(location, (list, tuple)) and len(location) >= 2:
-            if player_name not in player_positions:
-                player_positions[player_name] = list(location)[:2]
+        try:
+            location = pass_event.get('location')
+            # Check if location is valid
+            if location is not None:
+                # Convert to list if it's a Series or numpy array
+                if hasattr(location, 'tolist'):
+                    location = location.tolist()
+                elif isinstance(location, pd.Series):
+                    location = location.values.tolist()
+
+                # Now check if it's a valid list/tuple/array
+                if isinstance(location, (list, tuple)) and len(location) >= 2:
+                    # Check if first two elements are valid numbers
+                    x, y = location[0], location[1]
+                    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                        if player_name not in player_positions:
+                            player_positions[player_name] = [float(x), float(y)]
+        except Exception:
+            pass  # Skip invalid location data
 
         # Count pass connections
         if recipient and recipient != player_name:
@@ -577,6 +592,10 @@ def display_pass_network():
 
     if len(pass_connections) == 0:
         st.info("No complete pass data found (recipient information may not be available)")
+        return
+
+    if not player_positions:
+        st.info("No valid position data found for pass network")
         return
 
     # Create pass network visualization
@@ -973,38 +992,59 @@ def main():
     if st.session_state.selected_match and st.session_state.events_df is not None:
         st.toast("Match data loaded successfully!", icon="✅")
 
-        # Statistics overview
-        display_match_statistics()
+        try:
+            # Statistics overview
+            display_match_statistics()
+        except Exception as e:
+            st.error(f"Error displaying statistics: {str(e)}")
 
         st.divider()
 
-        # Pitch visualization
-        display_pitch_visualization()
+        try:
+            # Pitch visualization
+            display_pitch_visualization()
+        except Exception as e:
+            st.error(f"Error displaying pitch visualization: {str(e)}")
 
         st.divider()
 
-        # Event timeline
-        display_event_timeline(st.session_state.events_df)
+        try:
+            # Event timeline
+            display_event_timeline(st.session_state.events_df)
+        except Exception as e:
+            st.error(f"Error displaying event timeline: {str(e)}")
 
         st.divider()
 
-        # Formations
-        display_formations()
+        try:
+            # Formations
+            display_formations()
+        except Exception as e:
+            st.error(f"Error displaying formations: {str(e)}")
 
         st.divider()
 
-        # Pass network
-        display_pass_network()
+        try:
+            # Pass network
+            display_pass_network()
+        except Exception as e:
+            st.error(f"Error displaying pass network: {str(e)}")
 
         st.divider()
 
-        # Heatmaps
-        display_heatmaps()
+        try:
+            # Heatmaps
+            display_heatmaps()
+        except Exception as e:
+            st.error(f"Error displaying heatmaps: {str(e)}")
 
         st.divider()
 
-        # Match animation
-        display_match_animation()
+        try:
+            # Match animation
+            display_match_animation()
+        except Exception as e:
+            st.error(f"Error displaying match animation: {str(e)}")
 
     else:
         st.info("👈 Use the sidebar to select a competition and match")
