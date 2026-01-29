@@ -556,13 +556,15 @@ def display_pass_network():
 
     for _, pass_event in team_passes_df.iterrows():
         player_name = pass_event.get('player_name', 'Unknown')
-        recipient = pass_event.get('recipient') if pd.notna(pass_event.get('recipient')) else None
+        recipient = pass_event.get('recipient')
+        if pd.isna(recipient):
+            recipient = None
 
-        # Store player positions (use shot locations as proxy)
-        if player_name not in player_positions and pd.notna(pass_event.get('location')):
-            location = pass_event.get('location')
-            if len(location) == 2:
-                player_positions[player_name] = location
+        # Store player positions (use pass locations as proxy)
+        location = pass_event.get('location')
+        if pd.notna(location) and isinstance(location, (list, tuple)) and len(location) >= 2:
+            if player_name not in player_positions:
+                player_positions[player_name] = list(location)[:2]
 
         # Count pass connections
         if recipient and recipient != player_name:
@@ -772,6 +774,197 @@ def display_heatmaps():
         else:
             st.info("No event positions available")
 
+def display_match_animation():
+    """Display frame-by-frame animation of match events"""
+    st.header("🎬 Match Animation")
+
+    if st.session_state.events_df is None:
+        st.warning("No match data loaded.")
+        return
+
+    events_df = st.session_state.events_df
+    events_df = events_df.sort_values(['minute', 'second']).reset_index(drop=True)
+
+    if len(events_df) == 0:
+        st.info("No events to animate.")
+        return
+
+    # Filter to key events for better animation
+    key_events_df = events_df[events_df['type_name'].isin(
+        ['Shot', 'Goal', 'Foul Committed', 'Substitution', 'Tactical Shift']
+    )]
+
+    display_events = events_df if len(key_events_df) < 50 else key_events_df
+    total_events = len(display_events)
+
+    # Initialize animation controls
+    if 'current_anim_event' not in st.session_state:
+        st.session_state.current_anim_event = 0
+    if 'is_playing' not in st.session_state:
+        st.session_state.is_playing = False
+    if 'animation_speed' not in st.session_state:
+        st.session_state.animation_speed = 1.0
+
+    # Controls col
+    col1, col2, col3, col4, col5, col6 = st.columns([1, 1, 1, 1, 2, 2])
+
+    with col1:
+        if st.button("⏮️ prev"):
+            if st.session_state.current_anim_event > 0:
+                st.session_state.current_anim_event -= 1
+                st.rerun()
+
+    with col2:
+        play_pause = "⏸️ Pause" if st.session_state.is_playing else "▶️ Play"
+        if st.button(play_pause):
+            st.session_state.is_playing = not st.session_state.is_playing
+            if st.session_state.is_playing:
+                st.rerun()
+
+    with col3:
+        if st.button("next ⏭️"):
+            if st.session_state.current_anim_event < total_events - 1:
+                st.session_state.current_anim_event += 1
+                st.rerun()
+
+    with col4:
+        speed = st.slider("Speed", 0.5, 5.0, st.session_state.animation_speed, 0.5)
+        st.session_state.animation_speed = speed
+
+    with col5:
+        st.write(f"Event: {st.session_state.current_anim_event + 1}/{total_events}")
+
+    with col6:
+        if st.slider("Event Index", 0, total_events - 1,
+                     st.session_state.current_anim_event,
+                     key="event_slider") != st.session_state.current_anim_event:
+            st.session_state.current_anim_event = st.session_state.get("event_slider", 0)
+            st.rerun()
+
+    st.divider()
+
+    # Auto-play logic
+    if st.session_state.is_playing:
+        import time
+        time.sleep(1.0 / st.session_state.animation_speed)
+        if st.session_state.current_anim_event < total_events - 1:
+            st.session_state.current_anim_event += 1
+            st.rerun()
+        else:
+            st.session_state.is_playing = False
+
+    # Display current event
+    current_idx = st.session_state.current_anim_event
+    if current_idx >= 0 and current_idx < total_events:
+        event = display_events.iloc[current_idx]
+
+        col1, col2 = st.columns([2, 1])
+
+        with col1:
+            # Create pitch visualization with current event
+            fig, ax = plt.subplots(figsize=(12, 8))
+            draw_pitch(ax)
+
+            # Show event location
+            location = event.get('location')
+            event_type = event.get('type_name', 'Unknown')
+            team_name = event.get('team_name', 'Unknown')
+            player_name = event.get('player_name', 'Unknown')
+            minute = event.get('minute', 0)
+            second = event.get('second', 0)
+
+            if location and len(location) >= 2:
+                x, y = location[0], location[1]
+
+                # Marker based on event type
+                marker = 'o'
+                color = 'blue'
+                size = 200
+
+                if event_type == 'Shot':
+                    marker = '⚵'
+                    color = 'red'
+                    xg = event.get('xg', 0)
+                    if 'goal' in str(event.get('shot_outcome', '')).lower():
+                        marker = '★'
+                        color = 'darkred'
+                        size = 400
+                elif event_type == 'Goal':
+                    marker = '★'
+                    color = 'red'
+                    size = 400
+                elif event_type == 'Foul Committed':
+                    marker = '⚠'
+                    color = 'yellow'
+                elif event_type == 'Substitution':
+                    marker = '↔'
+                    color = 'green'
+                elif event_type == 'Tactical Shift':
+                    marker = '◆'
+                    color = 'purple'
+
+                # Plot event
+                ax.scatter(x, y, s=size, c=color, marker=marker,
+                          edgecolors='black', linewidth=2, zorder=10)
+
+                # Add label
+                ax.text(x + 2, y, f"{event_type}",
+                       fontsize=9, bbox=dict(facecolor='white', alpha=0.8,
+                                             edgecolor='black', boxstyle='round,pad=0.3'))
+
+            plt.title(f"Match Animation - {minute}'{second:02d} - {team_name} - {event_type}",
+                      fontsize=12, fontweight='bold')
+            plt.tight_layout()
+            st.pyplot(fig)
+
+        with col2:
+            st.subheader("Current Event Details")
+            st.markdown(f"""
+            **Event Type:** {event_type}
+            **Team:** {team_name}
+            **Player:** {player_name}
+            **Time:** Minute {minute}, Second {second}
+            """)
+
+            # Show event-specific details
+            if event_type == 'Shot':
+                st.markdown(f"""
+                - **Outcome:** {event.get('shot_outcome', 'N/A')}
+                - **xG:** {event.get('xg', 0):.2f}
+                - **Technique:** {event.get('technique', 'N/A')}
+                - **Body Part:** {event.get('body_part', 'N/A')}
+                """)
+                if event.get('location') and len(event.get('location', [0, 0, 0])) >= 3:
+                    st.write(f"- **Distance:** {event.get('location')[0]}m from goal")
+
+            elif event_type == 'Foul Committed':
+                st.write(f"- **Card:** {event.get('card', 'N/A')}")
+
+            elif event_type == 'Substitution':
+                st.write(f"Player substitution event")
+
+            elif event_type == 'Tactical Shift':
+                formation = event.get('formation')
+                if formation:
+                    st.write(f"New formation: {formation}")
+
+            # Show all events list with current highlighted
+            st.subheader("Events List")
+            for idx in range(max(0, current_idx - 5), min(total_events, current_idx + 6)):
+                ev = display_events.iloc[idx]
+                ev_min = ev.get('minute', 0)
+                ev_type = ev.get('type_name', '')
+                ev_team = ev.get('team_name', '')
+
+                bg_color = "#90EE90" if idx == current_idx else "transparent"
+
+                st.markdown(f"""
+                <div style="background-color: {bg_color}; padding: 8px; border-radius: 5px;
+                            margin-bottom: 4px; border-left: 3px solid {'red' if idx == current_idx else 'gray'};">
+                    <b>{ev_min}'</b> {ev_type} - {ev_team}
+                </div>
+                """, unsafe_allow_html=True)
+
 # Main app layout
 def main():
     # Sidebar with match selection
@@ -808,6 +1001,11 @@ def main():
         # Heatmaps
         display_heatmaps()
 
+        st.divider()
+
+        # Match animation
+        display_match_animation()
+
     else:
         st.info("👈 Use the sidebar to select a competition and match")
         st.info("Once loaded, you'll be able to:")
@@ -817,6 +1015,7 @@ def main():
         st.write("- See team formations and player lineups")
         st.write("- Analyze passing patterns with network diagrams")
         st.write("- View heatmaps of shots, passes, and all events")
+        st.write("- Watch frame-by-frame match animation")
 
 # Run the app
 if __name__ == "__main__":
