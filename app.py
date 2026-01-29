@@ -6,8 +6,9 @@ import pandas as pd
 import numpy as np
 from typing import Dict, List
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, Rectangle
+from matplotlib.patches import Circle, Rectangle, FancyArrowPatch
 import matplotlib.animation as animation
+import seaborn as sns
 
 from statsbomb_data import StatsBombData
 
@@ -166,8 +167,7 @@ def plot_shots(ax, shots_df, team_color_map):
             ax.text(x + 1, y, f'{xg:.2f}',
                    fontsize=7, color='black',
                    bbox=dict(facecolor='white', alpha=0.7,
-                            edgecolor='black', boxstyle='round,pad=0.2',
-                            fontsize=6))
+                            edgecolor='black', boxstyle='round,pad=0.2'))
 
 def display_match_sidebar():
     """Display match selection sidebar"""
@@ -516,6 +516,262 @@ def display_formations():
             df = df.sort_values('Number')
             st.dataframe(df, use_container_width=True)
 
+def display_pass_network():
+    """Display pass network visualization showing connections between teammates"""
+    st.header("🔗 Pass Network")
+
+    if st.session_state.events_df is None:
+        st.warning("No match data loaded.")
+        return
+
+    events_df = st.session_state.events_df
+
+    # Get pass events
+    passes_df = events_df[events_df['type_name'] == 'Pass']
+
+    if len(passes_df) == 0:
+        st.info("No pass data available for this match.")
+        return
+
+    # Get teams
+    teams = events_df['team_name'].unique()
+    if len(teams) == 0:
+        st.info("No team data available.")
+        return
+
+    # Select team
+    selected_team = st.selectbox("Select Team for Pass Network", teams)
+
+    # Filter passes for selected team
+    team_passes_df = passes_df[passes_df['team_name'] == selected_team]
+
+    if len(team_passes_df) == 0:
+        st.info(f"No passes found for {selected_team}")
+        return
+
+    # Calculate pass connections
+    pass_connections = {}
+    player_positions = {}
+    pass_counts = {}
+
+    for _, pass_event in team_passes_df.iterrows():
+        player_name = pass_event.get('player_name', 'Unknown')
+        recipient = pass_event.get('recipient') if pd.notna(pass_event.get('recipient')) else None
+
+        # Store player positions (use shot locations as proxy)
+        if player_name not in player_positions and pd.notna(pass_event.get('location')):
+            location = pass_event.get('location')
+            if len(location) == 2:
+                player_positions[player_name] = location
+
+        # Count pass connections
+        if recipient and recipient != player_name:
+            key = tuple(sorted([player_name, recipient]))
+            pass_connections[key] = pass_connections.get(key, 0) + 1
+
+            # Store pass counts per player
+            pass_counts[player_name] = pass_counts.get(player_name, 0) + 1
+            pass_counts[recipient] = pass_counts.get(recipient, 0) + 1
+
+    if len(pass_connections) == 0:
+        st.info("No complete pass data found (recipient information may not be available)")
+        return
+
+    # Create pass network visualization
+    col1, col2 = st.columns([2, 1])
+
+    with col1:
+        fig, ax = plt.subplots(figsize=(12, 10))
+
+        # Draw pitch
+        draw_pitch(ax)
+
+        # Draw pass connections
+    max_passes = max(pass_connections.values()) if pass_connections else 1
+
+    for (player1, player2), count in pass_connections.items():
+        if player1 in player_positions and player2 in player_positions:
+            pos1 = player_positions[player1]
+            pos2 = player_positions[player2]
+
+            # Line width based on pass count
+            linewidth = 1 + (count / max_passes) * 3
+            alpha = 0.3 + (count / max_passes) * 0.5
+
+            ax.plot([pos1[0], pos2[0]], [pos1[1], pos2[1]],
+                   color='blue', linewidth=linewidth, alpha=alpha, zorder=1)
+
+    # Draw players as nodes
+    for player_name, position in player_positions.items():
+        pass_count = pass_counts.get(player_name, 0)
+        size = 100 + pass_count * 2
+
+        ax.scatter(position[0], position[1], s=size, c='red',
+                  edgecolors='black', linewidth=2, zorder=5)
+        ax.text(position[0] + 1, position[1], player_name,
+               fontsize=8, bbox=dict(facecolor='white', alpha=0.7,
+                                      edgecolor='black', boxstyle='round,pad=0.3'))
+
+    plt.title(f"{selected_team} - Pass Network (Connectivity)")
+    plt.tight_layout()
+    st.pyplot(fig)
+
+    with col2:
+        st.subheader("Pass Statistics")
+        top_passers = sorted(pass_counts.items(), key=lambda x: x[1], reverse=True)[:10]
+
+        for i, (player, count) in enumerate(top_passers, 1):
+            st.metric(f"{i}. {player}", f"{count} passes")
+
+    st.info(f"""
+    **Pass Network Details:**
+    - Total connections: {len(pass_connections)}
+    - Active players: {len(player_positions)}
+    - Most passes between any two players: {max_passes}
+    """)
+
+def display_heatmaps():
+    """Display heatmap visualizations of event locations"""
+    st.header("🔥 Heatmaps")
+
+    if st.session_state.events_df is None:
+        st.warning("No match data loaded.")
+        return
+
+    events_df = st.session_state.events_df
+
+    # Filter events with location data
+    events_with_location = events_df[events_df['location'].notna()]
+
+    # Get teams
+    teams = events_df['team_name'].unique()
+    if len(teams) == 0:
+        st.info("No team data available.")
+        return
+
+    # Select team for heatmap
+    selected_team = st.selectbox("Select Team for Heatmaps", teams)
+
+    # Filter events for selected team
+    team_events_df = events_with_location[events_with_location['team_name'] == selected_team]
+
+    if len(team_events_df) == 0:
+        st.info(f"No location data found for {selected_team}")
+        return
+
+    # Create tabs for different heatmap types
+    tab1, tab2, tab3 = st.tabs(["Shot Heatmap", "Pass Heatmap", "All Events"])
+
+    with tab1:
+        st.subheader(f"{selected_team} - Shot Locations")
+
+        # Get shots for team
+        team_shots_df = team_events_df[team_events_df['type_name'] == 'Shot']
+
+        if len(team_shots_df) > 0:
+            # Create shot locations for KDE plot
+            shot_locations = []
+            for _, shot in team_shots_df.iterrows():
+                loc = shot.get('location')
+                if loc and len(loc) == 2:
+                    shot_locations.append(loc)
+
+            if shot_locations:
+                shot_locations = np.array(shot_locations)
+
+                # Create figure
+                fig, ax = plt.subplots(figsize=(12, 8))
+
+                # Draw pitch
+                draw_pitch(ax)
+
+                # Create heatmap
+                sns.kdeplot(x=shot_locations[:, 0], y=shot_locations[:, 1],
+                           levels=10, cmap='YlOrRd', fill=True,
+                           alpha=0.6, ax=ax)
+
+                # Overlay actual shot points
+                ax.scatter(shot_locations[:, 0], shot_locations[:, 1],
+                          c='black', s=30, alpha=0.5, edgecolors='white')
+
+                plt.title(f"{selected_team} - Shot Heatmap")
+                plt.tight_layout()
+                st.pyplot(fig)
+            else:
+                st.info("No shot positions available")
+        else:
+            st.info("No shots found for this team")
+
+    with tab2:
+        st.subheader(f"{selected_team} - Pass Locations")
+
+        # Get passes for team
+        team_passes_df = team_events_df[team_events_df['type_name'] == 'Pass']
+
+        if len(team_passes_df) > 0:
+            # Create pass locations for KDE plot
+            pass_locations = []
+            for _, pass_event in team_passes_df.iterrows():
+                loc = pass_event.get('location')
+                if loc and len(loc) == 2:
+                    pass_locations.append(loc)
+
+            if pass_locations:
+                pass_locations = np.array(pass_locations)
+
+                # Create figure
+                fig, ax = plt.subplots(figsize=(12, 8))
+
+                # Draw pitch
+                draw_pitch(ax)
+
+                # Create heatmap
+                sns.kdeplot(x=pass_locations[:, 0], y=pass_locations[:, 1],
+                           levels=15, cmap='Blues', fill=True,
+                           alpha=0.6, ax=ax)
+
+                # Overlay actual pass points
+                ax.scatter(pass_locations[:, 0], pass_locations[:, 1],
+                          c='white', s=20, alpha=0.5, edgecolors='black')
+
+                plt.title(f"{selected_team} - Pass Heatmap")
+                plt.tight_layout()
+                st.pyplot(fig)
+            else:
+                st.info("No pass positions available")
+        else:
+            st.info("No passes found for this team")
+
+    with tab3:
+        st.subheader(f"{selected_team} - All Events")
+
+        # Create event locations for KDE plot
+        event_locations = []
+        for _, event in team_events_df.iterrows():
+            loc = event.get('location')
+            if loc and len(loc) == 2:
+                event_locations.append(loc)
+
+        if event_locations:
+            event_locations = np.array(event_locations)
+
+            # Create figure
+            fig, ax = plt.subplots(figsize=(12, 8))
+
+            # Draw pitch
+            draw_pitch(ax)
+
+            # Create heatmap
+            sns.kdeplot(x=event_locations[:, 0], y=event_locations[:, 1],
+                       levels=12, cmap='plasma', fill=True,
+                       alpha=0.6, ax=ax)
+
+            plt.title(f"{selected_team} - Event Location Heatmap")
+            plt.tight_layout()
+            st.pyplot(fig)
+        else:
+            st.info("No event positions available")
+
 # Main app layout
 def main():
     # Sidebar with match selection
@@ -542,6 +798,16 @@ def main():
         # Formations
         display_formations()
 
+        st.divider()
+
+        # Pass network
+        display_pass_network()
+
+        st.divider()
+
+        # Heatmaps
+        display_heatmaps()
+
     else:
         st.info("👈 Use the sidebar to select a competition and match")
         st.info("Once loaded, you'll be able to:")
@@ -549,6 +815,8 @@ def main():
         st.write("- Explore shot maps with expected goals")
         st.write("- Browse the event timeline minute by minute")
         st.write("- See team formations and player lineups")
+        st.write("- Analyze passing patterns with network diagrams")
+        st.write("- View heatmaps of shots, passes, and all events")
 
 # Run the app
 if __name__ == "__main__":
